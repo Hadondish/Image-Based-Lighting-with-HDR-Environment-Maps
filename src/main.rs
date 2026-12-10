@@ -51,6 +51,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- envtest        environment map background, tone mapped
         cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
         cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
+        cargo run --release -- glass 1        step 4: a chrome ball and a glass ball
 */
  
 const WIDTH: u32 = 1024;
@@ -232,6 +233,23 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(0.0, 1.0, 0.0), 1.0, Material::mirror(Color::new(0.9, 0.9, 0.9))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 4.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("mirror.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 4: chrome on the left, glass on the right.
+    if scene_path.as_deref() == Some("glass") {
+        let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
+        match shanghai() {
+            Ok(env) => scene.set_environment(env),
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        }
+        scene.add(Sphere::new(Vec3::new(-1.2, 1.0, 0.0), 1.0, Material::mirror(Color::new(0.9, 0.9, 0.9))));
+        scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
+        let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
+        save_ibl("glass.png", &scene, &cam, exposure);
         return;
     }
 

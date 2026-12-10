@@ -5,14 +5,17 @@ use crate::vec3::Color;
 
 const SHADOW_BIAS:  f64 = 1e-2; // get rid of shadow acne through shadow rays off surface
 
-//  how light leaves a surface. Both the point-light shader
+// Final project: how light leaves a surface. Both the point-light shader
 // (shade_pixel) and the image-based-lighting tracer (ibl.rs) read this.
 //   Diffuse   matte / Blinn-Phong, the surfaces from earlier stages
 //   Mirror    perfect reflection, tinted by `specular` (chrome)
+//   Glass     solid glass with index of refraction `ior`: Fresnel reflection
+//             plus Snell refraction (the glass ball)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Surface {
     Diffuse,
     Mirror,
+    Glass { ior: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,6 +52,15 @@ impl Material {
     pub fn blinn_phong(diffuse: Color, specular_strength: f64, shininess: f64) -> Self {
         let s = specular_strength;
         Self::new(diffuse, Color::new(s,s,s), shininess)
+    }
+
+    // Final project: solid glass. ior = index of refraction (1.5 for ordinary
+    // glass). `tint` is the color light picks up passing through (white = clear).
+    pub fn glass(ior: f64, tint: Color) -> Self {
+        Self {
+            surface: Surface::Glass { ior },
+            ..Self::new(tint, Color::new(1.0, 1.0, 1.0), 200.0)
+        }
     }
 
     // Final project: a mirror that reflects `tint` of the light (0.9 grey = chrome).

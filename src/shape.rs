@@ -11,6 +11,9 @@ pub struct Hit {
     pub point: Vec3,
     pub normal: Vec3,
     pub material: Material,
+    // Final project: true if the ray hit the OUTSIDE of the surface.
+    // Glass needs this to know if the ray is going into the glass or coming out.
+    pub front_face: bool,
 }
 
 pub trait Shape {
@@ -34,7 +37,9 @@ pub trait Shape {
 
         let mut normal = self.transform().normal_to_world(local_normal);
 
-        if normal.dot(ray.direction()) > 0.0 {
+        // Make the normal face the ray, and remember which side we were on.
+        let front_face = normal.dot(ray.direction()) < 0.0;
+        if !front_face {
             normal = normal * -1.0;
         }
 
@@ -49,6 +54,7 @@ pub trait Shape {
             point,
             normal,
             material,
+            front_face,
         })
     }
 }
