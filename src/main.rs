@@ -13,6 +13,7 @@ mod scene;
 mod shape;
 mod sphere;
 mod texture;
+mod tonemap;
 mod transform;
 mod vec3;
  
@@ -28,6 +29,7 @@ use scene::Scene;
 use sphere::Sphere;
 use std::time::Instant;
 use texture::Texture;
+use tonemap::{stops, ToneOperator};
 use transform::Transform;
 use vec3::{Color, Vec3};
  
@@ -42,6 +44,10 @@ use vec3::{Color, Vec3};
     For texture mapping (Earth on a sphere with a starfield):
         cargo run --release -- earth
     (needs textures/earth-map.jpg)
+
+    Final project (needs envmaps/env.hdr):
+        cargo run --release -- envtest        environment map background, tone mapped
+        cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
 */
  
 const WIDTH: u32 = 1024;
@@ -177,11 +183,21 @@ fn save(name: &str, scene: &Scene, camera: &Camera) {
     film.save_png(name).expect("failed to write image");
     println!("Wrote {name} in {:.1}s", start.elapsed().as_secs_f64());
 }
+
+/// Like save, but tone maps HDR light (exposure in stops, Reinhard, gamma).
+fn save_tonemapped(name: &str, scene: &Scene, camera: &Camera, exposure_stops: f64) {
+    let start = Instant::now();
+    let mut film = Film::new(WIDTH, HEIGHT);
+    render(scene, camera, &mut film, SAMPLES);
+    film.save_tonemapped(name, stops(exposure_stops), ToneOperator::Reinhard)
+        .expect("failed to write image");
+    println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops)", start.elapsed().as_secs_f64());
+}
  
 fn main() {
     let scene_path = std::env::args().nth(1);
 
-        // step 1: the environment map as the background.
+    // Final project, steps 1-2: the environment map as the background, tone mapped.
     if scene_path.as_deref() == Some("envtest") {
         let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.1, 0.1, 0.1));
         match EnvMap::load("envmaps/env.hdr") {
@@ -195,7 +211,9 @@ fn main() {
             }
         }
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 60.0, ASPECT);
-        save("envtest.png", &scene, &cam);
+        // Optional exposure in stops: cargo run --release -- envtest 1
+        let exposure: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        save_tonemapped("envtest.png", &scene, &cam, exposure);
         return;
     }
 
