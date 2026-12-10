@@ -54,6 +54,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
         cargo run --release -- glass 1        step 4: a chrome ball and a glass ball
         cargo run --release -- diffuse 1 64   step 5: + matte balls on a matte floor, 64 samples/pixel
+        cargo run --release -- testmap        step 6: lookup check, correct and mirrored (bug image)
 */
  
 const WIDTH: u32 = 1024;
@@ -254,6 +255,24 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("glass.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 6: the test map (IBL lecture slide 19). Camera looks
+    // straight ahead (-Z): green must fill the middle, red must be on the RIGHT.
+    // The second image makes the mirrored-lookup mistake on purpose.
+    if scene_path.as_deref() == Some("testmap") {
+        for (mirrored, name) in [(false, "testmap_correct.png"), (true, "bug_mirrored.png")] {
+            let mut env = EnvMap::test_grid(1024, 512);
+            env.mirrored = mirrored;
+            let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
+            scene.set_environment(env);
+            scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.5, 0.5, 0.5))));
+            scene.add(Sphere::new(Vec3::new(-0.9, 0.8, 0.0), 0.8, Material::mirror(Color::new(0.9, 0.9, 0.9))));
+            scene.add(Sphere::new(Vec3::new(0.9, 0.8, 0.0), 0.8, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
+            let cam = Camera::new(Vec3::new(0.0, 1.0, 4.0), Vec3::new(0.0, 0.9, -2.0), up(), 70.0, ASPECT);
+            save_ibl(name, &scene, &cam, exposure);
+        }
         return;
     }
 
