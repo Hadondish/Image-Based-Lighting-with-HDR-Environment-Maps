@@ -55,6 +55,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- glass 1        step 4: a chrome ball and a glass ball
         cargo run --release -- diffuse 1 64   step 5: + matte balls on a matte floor, 64 samples/pixel
         cargo run --release -- testmap        step 6: lookup check, correct and mirrored (bug image)
+        cargo run --release -- bvh 1 64       step 7: BVH vs linear search timing, teapot lit by the map
 */
  
 const WIDTH: u32 = 1024;
@@ -255,6 +256,55 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("glass.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 7: the BVH. Times the same small render with the
+    // BVH and with Stage 3's linear search, then saves a full image.
+    if scene_path.as_deref() == Some("bvh") {
+        let model = match obj::load_obj("models/teapot.obj") {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        };
+        let env = match shanghai() {
+            Ok(env) => env,
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        };
+        let teapot = model
+            .to_mesh(Material::lambert(Color::new(0.8, 0.8, 0.8)))
+            .with_transform(Transform::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, -30.0, 0.0), Vec3::new(0.6, 0.6, 0.6)));
+        println!("  teapot: {} triangles, {} BVH nodes", teapot.triangle_count(), teapot.bvh_node_count());
+        let cam = Camera::new(Vec3::new(0.0, 2.6, 5.0), Vec3::new(0.15, 0.7, 0.0), up(), 40.0, ASPECT);
+
+        let scene_with = |use_bvh: bool| {
+            let mut mesh = teapot.clone();
+            mesh.use_bvh = use_bvh;
+            let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
+            scene.set_environment(env.clone());
+            scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.5, 0.5, 0.5))));
+            scene.add(mesh);
+            scene
+        };
+
+        // Timing: a small 256 x 192 render, 4 samples per pixel, both ways.
+        let mut times = Vec::new();
+        for (use_bvh, label) in [(true, "BVH"), (false, "linear search")] {
+            let start = Instant::now();
+            let mut film = Film::new(256, 192);
+            render_ibl(&scene_with(use_bvh), &cam, &mut film, 4);
+            let secs = start.elapsed().as_secs_f64();
+            println!("  {label}: {secs:.2}s");
+            times.push(secs);
+        }
+        println!("  BVH speed-up: {:.0}x", times[1] / times[0]);
+
+        save_ibl("bvh_teapot.png", &scene_with(true), &cam, exposure);
         return;
     }
 
