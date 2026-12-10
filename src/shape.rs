@@ -16,7 +16,9 @@ pub struct Hit {
     pub front_face: bool,
 }
 
-pub trait Shape {
+// Send + Sync: shapes can be shared by the threads that render rows in
+// parallel (rayon, step 5). All our shapes are plain data, so this is free.
+pub trait Shape: Send + Sync {
     fn transform(&self) -> &Transform;
     fn material(&self) -> &Material;
 

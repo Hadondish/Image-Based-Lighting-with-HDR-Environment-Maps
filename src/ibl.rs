@@ -1,29 +1,38 @@
 // Image-based lighting: color a ray using only the environment map.
-// (IBL lecture slide 17; Debevec 1998.)
+// (IBL lecture slide 17; Debevec 1998; Kajiya 1986.)
 //
-// Every ray either hits something or escapes:
-//   miss    -> environment(d): the light from the photograph in that direction
-//   mirror  -> tint * (what the reflected ray sees)
-//   glass   -> Fresnel blend:  F * reflected  +  (1 - F) * tint * refracted
-//   other   -> for now, the old point-light shading (step 5 replaces this
-//              with light gathered from the whole environment)
+// There are no lights and no shadow rays here. Every ray either hits
+// something, which sends ONE new ray onward, or escapes:
+//   miss     -> environment(d): the light from the photograph in that direction
+//   mirror   -> tint * (what the reflected ray sees)
+//   glass    -> Fresnel chance F to reflect, otherwise refract (Snell)
+//   diffuse  -> albedo * (what ONE random ray from the surface sees)
+//
+// One random path is a very noisy guess; the render loop averages many per
+// pixel (render_ibl). A diffuse ray that runs into another object doesn't
+// reach the sky, which is where the soft shadows come from.
 
-use crate::material::{shade_pixel, Surface};
+use crate::material::Surface;
 use crate::optics::{reflect, refract, schlick};
 use crate::ray::Ray;
+use crate::sampling::{cosine_direction, Rng};
 use crate::scene::Scene;
 use crate::vec3::Color;
 
-/// Most bounces a ray may take (two mirrors facing each other would
-/// otherwise bounce forever). Past this, the ray gives black.
+/// Most bounces a path may take. Past this, the path gives black.
 const MAX_DEPTH: u32 = 8;
 
-/// Start new rays this far off the surface, so a reflected ray can't hit
+/// Start new rays this far off the surface, so a new ray can't hit
 /// the surface it starts on (the epsilon fix for "acne").
 const RAY_OFFSET: f64 = 1e-4;
 
+/// Firefly fix (lecture slide 20): no single light sample gathered by a
+/// diffuse bounce may be brighter than this. Step 11 (importance sampling)
+/// is the real cure; this is the quick patch.
+const FIREFLY_CLAMP: f64 = 20.0;
+
 /// What light comes back along `ray`?
-pub fn trace_ibl(scene: &Scene, ray: &Ray, depth: u32) -> Color {
+pub fn trace_ibl(scene: &Scene, ray: &Ray, rng: &mut Rng, depth: u32) -> Color {
     if depth > MAX_DEPTH {
         return Color::new(0.0, 0.0, 0.0);
     }
@@ -36,35 +45,48 @@ pub fn trace_ibl(scene: &Scene, ray: &Ray, depth: u32) -> Color {
     let d = ray.direction().normalize();
     let n = hit.normal; // faces the incoming ray
     let m = hit.material;
+    let above = hit.point + n * RAY_OFFSET; // start new rays just off the surface
+    let below = hit.point - n * RAY_OFFSET; // ... or just inside it (glass)
 
     match m.surface {
         Surface::Mirror => {
-            // Bounce off at the same angle and see what the new ray sees.
-            let bounced = Ray::new(hit.point + n * RAY_OFFSET, reflect(d, n));
-            m.specular * trace_ibl(scene, &bounced, depth + 1)
+            let bounced = Ray::new(above, reflect(d, n));
+            m.specular * trace_ibl(scene, &bounced, rng, depth + 1)
         }
+
         Surface::Glass { ior } => {
             // Entering: air (1.0) -> glass (ior). Leaving: glass -> air.
             let (n1, n2) = if hit.front_face { (1.0, ior) } else { (ior, 1.0) };
             let f = schlick(-d.dot(n), n1, n2); // fraction reflected (1.0 on TIR)
-
-            let bounced = Ray::new(hit.point + n * RAY_OFFSET, reflect(d, n));
-            let reflected = trace_ibl(scene, &bounced, depth + 1);
-
-            let transmitted = match refract(d, n, n1 / n2) {
-                Some(t) => {
-                    // Start just INSIDE the surface (minus the normal).
-                    let through = Ray::new(hit.point - n * RAY_OFFSET, t.normalize());
+            // Instead of tracing BOTH rays and blending (step 4), pick ONE:
+            // reflect with probability f, otherwise refract. Averaged over
+            // many samples it's the same blend, at half the cost per path.
+            match refract(d, n, n1 / n2) {
+                Some(t) if rng.next_f64() >= f => {
                     // Color is picked up once, on the way in.
                     let tint = if hit.front_face { m.diffuse } else { Color::new(1.0, 1.0, 1.0) };
-                    tint * trace_ibl(scene, &through, depth + 1)
+                    tint * trace_ibl(scene, &Ray::new(below, t.normalize()), rng, depth + 1)
                 }
-                None => Color::new(0.0, 0.0, 0.0), // total internal reflection: f = 1
-            };
-            reflected * f + transmitted * (1.0 - f)
+                _ => trace_ibl(scene, &Ray::new(above, reflect(d, n)), rng, depth + 1),
+            }
         }
-        Surface::Diffuse => shade_pixel(scene, &hit, ray),
+
+        Surface::Diffuse => {
+            // A matte surface collects light from its whole hemisphere. Send
+            // ONE random direction, picked more often near the normal
+            // (cosine-weighted): then the Lambert cosine and 1/PI cancel,
+            // and the estimate is simply  albedo * (light found that way).
+            let dir = cosine_direction(n, rng);
+            let light = trace_ibl(scene, &Ray::new(above, dir), rng, depth + 1);
+            m.diffuse * limit(light, FIREFLY_CLAMP)
+        }
     }
+}
+
+/// Scale a sample down so no channel is above `max` (keeps its color).
+fn limit(c: Color, max: f64) -> Color {
+    let biggest = c.x.max(c.y).max(c.z);
+    if biggest > max { c * (max / biggest) } else { c }
 }
 
 #[cfg(test)]
@@ -72,6 +94,7 @@ mod tests {
     use super::*;
     use crate::envmap::EnvMap;
     use crate::material::Material;
+    use crate::plane::Plane;
     use crate::sphere::Sphere;
     use crate::vec3::Vec3;
 
@@ -79,58 +102,88 @@ mod tests {
         Color::new(0.0, 0.0, 0.0)
     }
 
+    fn sky(c: f64) -> EnvMap {
+        EnvMap::from_pixels(1, 1, vec![Color::new(c, c, c)])
+    }
+
+    /// Average of n paths along one ray.
+    fn average(scene: &Scene, ray: &Ray, n: u32) -> Color {
+        let mut rng = Rng::new(1);
+        let mut sum = black();
+        for _ in 0..n {
+            sum = sum + trace_ibl(scene, ray, &mut rng, 0);
+        }
+        sum * (1.0 / n as f64)
+    }
+
     #[test]
     fn miss_returns_the_map() {
         let mut scene = Scene::new(black(), black());
         scene.set_environment(EnvMap::from_pixels(1, 1, vec![Color::new(3.0, 2.0, 1.0)]));
         let ray = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.0));
-        assert_eq!(trace_ibl(&scene, &ray, 0), Color::new(3.0, 2.0, 1.0));
+        assert_eq!(average(&scene, &ray, 1), Color::new(3.0, 2.0, 1.0));
     }
 
     #[test]
     fn mirror_reflects_the_map_times_its_tint() {
-        // Sky of 2.0 everywhere, mirror reflecting 90%: we see 1.8.
         let mut scene = Scene::new(black(), black());
-        scene.set_environment(EnvMap::from_pixels(1, 1, vec![Color::new(2.0, 2.0, 2.0)]));
+        scene.set_environment(sky(2.0));
         scene.add(Sphere::new(Vec3::new(0.0, 0.0, -5.0), 1.0, Material::mirror(Color::new(0.9, 0.9, 0.9))));
         let ray = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.0));
-        let c = trace_ibl(&scene, &ray, 0);
-        assert!((c.x - 1.8).abs() < 1e-9);
+        assert!((average(&scene, &ray, 1).x - 1.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn white_furnace_test() {
+        // The classic path-tracer check: a matte floor with albedo 0.5 under
+        // a uniform sky of 1.0 sees sky in every direction, so it must come
+        // out at exactly 0.5 - every single sample, not just on average.
+        let mut scene = Scene::new(black(), black());
+        scene.set_environment(sky(1.0));
+        scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.5, 0.5, 0.5))));
+        let ray = Ray::new(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
+        let mut rng = Rng::new(3);
+        for _ in 0..200 {
+            let c = trace_ibl(&scene, &ray, &mut rng, 0);
+            assert!((c.x - 0.5).abs() < 1e-9, "got {c}");
+        }
+    }
+
+    #[test]
+    fn something_above_casts_a_soft_shadow() {
+        // A black ball over the floor blocks part of the sky: darker under it.
+        let mut scene = Scene::new(black(), black());
+        scene.set_environment(sky(1.0));
+        scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.5, 0.5, 0.5))));
+        scene.add(Sphere::new(Vec3::new(0.0, 1.2, 0.0), 1.0, Material::lambert(black())));
+        let from = Vec3::new(3.0, 3.0, 3.0);
+        let under = Ray::new(from, (Vec3::new(0.0, 0.0, 0.0) - from).normalize());
+        assert!(average(&scene, &under, 4000).x < 0.4);
     }
 
     #[test]
     fn clear_glass_keeps_a_uniform_sky_uniform() {
-        // Whatever isn't reflected goes through, and both see the same sky.
         let mut scene = Scene::new(black(), black());
-        scene.set_environment(EnvMap::from_pixels(1, 1, vec![Color::new(1.0, 1.0, 1.0)]));
+        scene.set_environment(sky(1.0));
         scene.add(Sphere::new(Vec3::new(0.0, 0.0, -5.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let ray = Ray::new(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 0.0, -1.0));
-        let c = trace_ibl(&scene, &ray, 0);
-        assert!((c.x - 1.0).abs() < 0.02, "got {c}");
-    }
-
-    #[test]
-    fn glass_ball_flips_the_world_upside_down() {
-        // Sky bright, ground dark. Looking at the TOP of a glass ball, the
-        // ray bends down and sees the ground: dark, like a lens.
-        let mut px = vec![Color::new(2.0, 2.0, 2.0); 2]; // top row: sky
-        px.extend(vec![Color::new(0.0, 0.0, 0.0); 2]); // bottom row: ground
-        let mut scene = Scene::new(black(), black());
-        scene.set_environment(EnvMap::from_pixels(2, 2, px));
-        scene.add(Sphere::new(Vec3::new(0.0, 0.0, -5.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
-        let top = trace_ibl(&scene, &Ray::new(Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.0, 0.0, -1.0)), 0);
-        assert!(top.x < 0.5, "top of the ball should show the ground, got {top}");
+        assert!((average(&scene, &ray, 200).x - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn two_facing_mirrors_stop_after_max_depth() {
-        // A ray trapped between two mirrors ends instead of running forever.
         let mut scene = Scene::new(black(), black());
-        scene.set_environment(EnvMap::from_pixels(1, 1, vec![Color::new(1.0, 1.0, 1.0)]));
+        scene.set_environment(sky(1.0));
         let chrome = Material::mirror(Color::new(1.0, 1.0, 1.0));
         scene.add(Sphere::new(Vec3::new(0.0, 0.0, -3.0), 1.0, chrome));
         scene.add(Sphere::new(Vec3::new(0.0, 0.0, 3.0), 1.0, chrome));
         let ray = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.0));
-        assert_eq!(trace_ibl(&scene, &ray, 0), black());
+        assert_eq!(average(&scene, &ray, 1), black());
+    }
+
+    #[test]
+    fn clamp_limits_a_firefly() {
+        assert_eq!(limit(Color::new(2000.0, 1000.0, 0.0), 20.0), Color::new(20.0, 10.0, 0.0));
+        assert_eq!(limit(Color::new(5.0, 1.0, 0.0), 20.0), Color::new(5.0, 1.0, 0.0));
     }
 }

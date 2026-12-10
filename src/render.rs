@@ -1,8 +1,10 @@
 use crate::camera::Camera;
 use crate::film::Film;
 use crate::ibl::trace_ibl;
+use crate::sampling::Rng;
 use crate::scene::Scene;
 use crate::vec3::Color;
+use rayon::prelude::*;
 
 pub fn render(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
     assert!(samples >= 1, "Needs one sample per pixel");
@@ -31,27 +33,39 @@ pub fn render(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
     }
 }
 
-// Final project: the same loop as `render`, but each ray is colored by the
-// image-based-lighting tracer (ibl.rs) instead of point-light shading.
-pub fn render_ibl(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
-    assert!(samples >= 1, "Needs one sample per pixel");
-    let (w, h) = (film.width() as f64, film.height() as f64);
-    let n = samples as f64;
-    let inv_count = 1.0 / (n * n);
+// Final project: image-based lighting render.
+//   - `spp` random paths per pixel (samples per pixel), each through a random
+//     spot inside the pixel (jittered), averaged in LINEAR light. Tone mapping
+//     happens later, when saving: average first, tone map last.
+//   - Every pixel gets its own random numbers (seeded from x and y), so the
+//     image is the same on every run.
+//   - Rows are rendered in parallel on all CPU cores with rayon.
+pub fn render_ibl(scene: &Scene, camera: &Camera, film: &mut Film, spp: u32) {
+    assert!(spp >= 1, "Needs one sample per pixel");
+    let (width, height) = (film.width(), film.height());
+    let (w, h) = (width as f64, height as f64);
 
-    for y in 0..film.height() {
-        for x in 0..film.width() {
-            let mut sum = Color::new(0.0, 0.0, 0.0);
-            for sy in 0..samples {
-                for sx in 0..samples {
-                    let ox = (sx as f64 + 0.5) / n;
-                    let oy = (sy as f64 + 0.5) / n;
-                    let s = (x as f64 + ox) / w;
-                    let t = 1.0 - (y as f64 + oy) / h;
-                    sum = sum + trace_ibl(scene, &camera.get_ray(s, t), 0);
-                }
-            }
-            film.set_pixel(x, y, sum * inv_count);
+    let rows: Vec<Vec<Color>> = (0..height)
+        .into_par_iter()
+        .map(|y| {
+            (0..width)
+                .map(|x| {
+                    let mut rng = Rng::new(((y as u64) << 32) | x as u64);
+                    let mut sum = Color::new(0.0, 0.0, 0.0);
+                    for _ in 0..spp {
+                        let s = (x as f64 + rng.next_f64()) / w;
+                        let t = 1.0 - (y as f64 + rng.next_f64()) / h;
+                        sum = sum + trace_ibl(scene, &camera.get_ray(s, t), &mut rng, 0);
+                    }
+                    sum * (1.0 / spp as f64)
+                })
+                .collect()
+        })
+        .collect();
+
+    for (y, row) in rows.into_iter().enumerate() {
+        for (x, c) in row.into_iter().enumerate() {
+            film.set_pixel(x as u32, y as u32, c);
         }
     }
 }

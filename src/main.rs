@@ -11,6 +11,7 @@ mod plane;
 mod polymesh;
 mod ray;
 mod render;
+mod sampling;
 mod scene;
 mod shape;
 mod sphere;
@@ -52,6 +53,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
         cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
         cargo run --release -- glass 1        step 4: a chrome ball and a glass ball
+        cargo run --release -- diffuse 1 64   step 5: + matte balls on a matte floor, 64 samples/pixel
 */
  
 const WIDTH: u32 = 1024;
@@ -198,14 +200,16 @@ fn save_tonemapped(name: &str, scene: &Scene, camera: &Camera, exposure_stops: f
     println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops)", start.elapsed().as_secs_f64());
 }
  
-/// Image-based lighting render (ibl.rs), tone mapped.
+/// Image-based lighting render (ibl.rs), tone mapped. Samples per pixel
+/// come from the 3rd command-line argument (default 16).
 fn save_ibl(name: &str, scene: &Scene, camera: &Camera, exposure_stops: f64) {
+    let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(16);
     let start = Instant::now();
     let mut film = Film::new(WIDTH, HEIGHT);
-    render_ibl(scene, camera, &mut film, SAMPLES);
+    render_ibl(scene, camera, &mut film, spp);
     film.save_tonemapped(name, stops(exposure_stops), ToneOperator::Reinhard)
         .expect("failed to write image");
-    println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops)", start.elapsed().as_secs_f64());
+    println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops, {spp} samples/pixel)", start.elapsed().as_secs_f64());
 }
 
 /// The Shanghai map, turned so the skyline is straight ahead.
@@ -250,6 +254,28 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("glass.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 5: matte surfaces lit by the whole environment.
+    // A matte floor, a white matte ball and a red matte ball, with the chrome
+    // and glass balls from steps 3-4. No lights: the HDR map is the only light.
+    if scene_path.as_deref() == Some("diffuse") {
+        let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
+        match shanghai() {
+            Ok(env) => scene.set_environment(env),
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        }
+        scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.5, 0.5, 0.5))));
+        scene.add(Sphere::new(Vec3::new(-2.2, 0.8, 0.0), 0.8, Material::mirror(Color::new(0.9, 0.9, 0.9))));
+        scene.add(Sphere::new(Vec3::new(-0.4, 0.8, 0.5), 0.8, Material::lambert(Color::new(0.8, 0.8, 0.8))));
+        scene.add(Sphere::new(Vec3::new(1.4, 0.8, 0.0), 0.8, Material::lambert(Color::new(0.75, 0.1, 0.08))));
+        scene.add(Sphere::new(Vec3::new(3.0, 0.8, 0.9), 0.8, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
+        let cam = Camera::new(Vec3::new(0.3, 2.0, 7.0), Vec3::new(0.3, 0.7, 0.0), up(), 45.0, ASPECT);
+        save_ibl("diffuse.png", &scene, &cam, exposure);
         return;
     }
 
