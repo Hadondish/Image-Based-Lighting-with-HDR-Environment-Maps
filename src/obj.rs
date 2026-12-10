@@ -1,21 +1,50 @@
+// Simplified Wavefront .obj reader.
+//
+// Supported lines:
+//   v  x y z            vertex position
+//   vn x y z            vertex normal
+//   f  a b c            triangle; each corner can be  v,  v//vn,  v/vt/vn  or  v/vt
+//   o name / g name     starts a new named object (used to give each object
+//                       its own material, e.g. vase / table / backdrop)
+//   usemtl name         NEW: the faces that follow use this material
+//   mtllib file.mtl     NEW: read the diffuse colors (Kd) of the materials
+// Ignored: vt (texture coords), s, comments, blank lines.
+//
+// Car models are split into parts by usemtl (paint, glass, tires, chrome...),
+// so a group is "an object name + a material name", and `to_single_mesh`
+// turns the whole model into ONE mesh where each triangle keeps its material.
+//
+// Indices in .obj are 1-based; negative indices count back from the end.
+// Faces with more than 3 corners are split into a fan of triangles, so a
+// quad still loads, even though the assignment only needs triangles.
+// Corners without a normal get a computed one: smooth vertex normals when the
+// file has no `vn` lines at all, otherwise the face's flat normal.
+
 use crate::material::Material;
+use crate::vec3::Color;
 use crate::polymesh::{face_normal, smooth_vertex_normals, PolyMesh, Triangle};
 use crate::vec3::Vec3;
 use std::collections::HashMap;
 use std::path::Path;
 
-// Everything read from an .obj file, before being turned into multiple PolyMesh.
+/// Everything read from an .obj file, before being turned into PolyMeshes.
 #[derive(Debug, Clone)]
 pub struct ObjModel {
     pub vertices: Vec<Vec3>,
     pub normals: Vec<Vec3>,
-    // Named groups of triangles, in file order.
+    /// Named groups of triangles, in file order.
     pub objects: Vec<ObjObject>,
+    /// .mtl files named by `mtllib` lines.
+    pub mtllibs: Vec<String>,
+    /// Diffuse color (Kd) of each material, read from the .mtl files.
+    pub mtl_colors: HashMap<String, Color>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ObjObject {
     pub name: String,
+    /// The `usemtl` name in effect for these faces ("" if none).
+    pub material: String,
     pub triangles: Vec<Triangle>,
 }
 
@@ -24,14 +53,14 @@ impl ObjModel {
         self.objects.iter().map(|o| o.triangles.len()).sum()
     }
 
-    // One mesh with one material.
+    /// The whole file as one mesh with one material.
     pub fn to_mesh(&self, material: Material) -> PolyMesh {
         let all: Vec<Triangle> = self.objects.iter().flat_map(|o| o.triangles.clone()).collect();
         PolyMesh::new(self.vertices.clone(), self.normals.clone(), all, material)
     }
 
-    // One mesh per named object. `material_for` picks a material from the
-    // object's name. Each mesh only keeps the vertices/normals it uses.
+    /// One mesh per named object. `material_for` picks a material from the
+    /// object's name. Each mesh only keeps the vertices/normals it uses.
     pub fn to_meshes(&self, material_for: impl Fn(&str) -> Material) -> Vec<(String, PolyMesh)> {
         self.objects
             .iter()
@@ -52,23 +81,89 @@ impl ObjModel {
             })
             .collect()
     }
+
+    /// The whole model as ONE mesh (one BVH), each triangle keeping the
+    /// material of its `usemtl` group. Much faster to trace than one mesh per
+    /// material, because a ray searches one tree instead of dozens.
+    pub fn to_single_mesh(&self, material_for: impl Fn(&str, Option<Color>) -> Material) -> PolyMesh {
+        let names: Vec<String> = self.material_names().into_iter().map(|(n, _)| n).collect();
+        let materials: Vec<Material> = names.iter().map(|n| material_for(n, self.mtl_colors.get(n).copied())).collect();
+        let mut tris = Vec::new();
+        let mut per_tri = Vec::new();
+        for o in &self.objects {
+            if let Some(m) = names.iter().position(|n| *n == o.material) {
+                tris.extend(o.triangles.iter().copied());
+                per_tri.extend(std::iter::repeat(m as u16).take(o.triangles.len()));
+            }
+        }
+        PolyMesh::new(self.vertices.clone(), self.normals.clone(), tris, materials[0])
+            .with_triangle_materials(materials, per_tri)
+    }
+
+    /// Every distinct `usemtl` name with its triangle count, in file order.
+    pub fn material_names(&self) -> Vec<(String, usize)> {
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for o in &self.objects {
+            match out.iter_mut().find(|(n, _)| *n == o.material) {
+                Some(entry) => entry.1 += o.triangles.len(),
+                None => out.push((o.material.clone(), o.triangles.len())),
+            }
+        }
+        out.retain(|(_, count)| *count > 0);
+        out
+    }
+
 }
 
-// Read and parse an .obj file 
+/// Read and parse an .obj file from disk.
 pub fn load_obj<P: AsRef<Path>>(path: P) -> Result<ObjModel, String> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
-    parse_obj(&text)
+    let mut model = parse_obj(&text)?;
+    // .mtl files are named relative to the .obj file's folder.
+    let folder = path.parent().unwrap_or(Path::new("."));
+    for lib in model.mtllibs.clone() {
+        match std::fs::read_to_string(folder.join(&lib)) {
+            Ok(mtl) => model.mtl_colors.extend(parse_mtl_colors(&mtl)),
+            Err(_) => eprintln!("  note: {lib} not found next to {}; using default colors", path.display()),
+        }
+    }
+    Ok(model)
 }
 
-// One face corner as read: vertex index, optional normal index (0-based).
+/// The diffuse color (Kd line) of every material in a .mtl file.
+pub fn parse_mtl_colors(text: &str) -> HashMap<String, Color> {
+    let mut colors = HashMap::new();
+    let mut current: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let mut parts = line.split_whitespace();
+        match parts.next() {
+            Some("newmtl") => current = Some(parts.collect::<Vec<_>>().join(" ")),
+            Some("Kd") => {
+                let nums: Vec<f64> = parts.filter_map(|p| p.parse().ok()).collect();
+                if let (Some(name), [r, g, b, ..]) = (&current, nums.as_slice()) {
+                    colors.insert(name.clone(), Color::new(*r, *g, *b));
+                }
+            }
+            _ => {}
+        }
+    }
+    colors
+}
+
+/// One face corner as read: vertex index, optional normal index (0-based).
 type Corner = (usize, Option<usize>);
 
-// Take in obj text
+/// Parse .obj text.
 pub fn parse_obj(text: &str) -> Result<ObjModel, String> {
     let mut vertices = Vec::new();
     let mut normals = Vec::new();
-    let mut objects: Vec<(String, Vec<[Corner; 3]>)> = vec![("default".to_string(), Vec::new())];
+    // Faces are kept raw until all lines are read, because a face may refer to
+    // vertices and normals by negative (relative) indices.
+    // Groups of faces: (object name, material name, faces).
+    let mut objects: Vec<(String, String, Vec<[Corner; 3]>)> = vec![("default".to_string(), String::new(), Vec::new())];
+    let mut mtllibs = Vec::new();
 
     for (line_no, raw) in text.lines().enumerate() {
         let line_no = line_no + 1;
@@ -90,18 +185,21 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, String> {
                     .collect::<Result<Vec<Corner>, String>>()?;
                 // Fan triangulation: (0,1,2), (0,2,3), ... (a triangle gives just one).
                 for k in 1..corners.len() - 1 {
-                    objects.last_mut().unwrap().1.push([corners[0], corners[k], corners[k + 1]]);
+                    objects.last_mut().unwrap().2.push([corners[0], corners[k], corners[k + 1]]);
                 }
             }
             "o" | "g" => {
                 let name = if rest.is_empty() { "unnamed".to_string() } else { rest.join(" ") };
-                if objects.len() == 1 && objects[0].1.is_empty() {
-                    objects[0].0 = name;
-                } else {
-                    objects.push((name, Vec::new()));
-                }
+                let mtl = objects.last().unwrap().1.clone(); // material carries on
+                start_group(&mut objects, name, mtl);
             }
-            _ => {} // vt, usemtl, mtllib, s, ... not needed yet
+            "usemtl" => {
+                let obj = objects.last().unwrap().0.clone();
+                start_group(&mut objects, obj, rest.join(" "));
+            }
+            "mtllib" => mtllibs.push(rest.join(" ")),
+            // vt, s, l, ... are not needed.
+            _ => {}
         }
     }
 
@@ -113,7 +211,9 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, String> {
     let file_has_normals = !normals.is_empty();
     let smooth_start = normals.len();
     if !file_has_normals {
-        // Average normals by position, so duplicate vertices along seams share one.
+        // Some files repeat a vertex at the same position along seams (the
+        // teapot's patches do). Average normals by POSITION, not by index, so
+        // the duplicates share one normal and the seam doesn't show as a crease.
         let mut first_at = HashMap::new();
         let canon: Vec<usize> = vertices
             .iter()
@@ -122,19 +222,19 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, String> {
             .collect();
         let all_faces: Vec<[usize; 3]> = objects
             .iter()
-            .flat_map(|(_, faces)| faces.iter().map(|f| [canon[f[0].0], canon[f[1].0], canon[f[2].0]]))
+            .flat_map(|(_, _, faces)| faces.iter().map(|f| [canon[f[0].0], canon[f[1].0], canon[f[2].0]]))
             .collect();
         let by_position = smooth_vertex_normals(&vertices, &all_faces);
         normals.extend(canon.iter().map(|&c| by_position[c]));
     }
 
     let mut out_objects = Vec::new();
-    for (name, faces) in objects {
+    for (name, material, faces) in objects {
         let mut triangles = Vec::with_capacity(faces.len());
         for f in faces {
             let v = [f[0].0, f[1].0, f[2].0];
             let n = if !file_has_normals {
-                v.map(|i| smooth_start + i)
+                v.map(|i| smooth_start + i) // the generated per-vertex normals
             } else if f.iter().all(|c| c.1.is_some()) {
                 f.map(|c| c.1.unwrap())
             } else {
@@ -144,13 +244,30 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, String> {
             };
             triangles.push(Triangle { v, n });
         }
-        out_objects.push(ObjObject { name, triangles });
+        out_objects.push(ObjObject { name, material, triangles });
     }
 
-    Ok(ObjModel { vertices, normals, objects: out_objects })
+    Ok(ObjModel {
+        vertices,
+        normals,
+        objects: out_objects,
+        mtllibs,
+        mtl_colors: HashMap::new(),
+    })
 }
 
-// Round a position to a grid so nearly identical vertices compare equal.
+/// Start a new group of faces, or rename the current one if it has no faces yet.
+fn start_group(objects: &mut Vec<(String, String, Vec<[Corner; 3]>)>, name: String, mtl: String) {
+    let last = objects.last_mut().unwrap();
+    if last.2.is_empty() {
+        last.0 = name;
+        last.1 = mtl;
+    } else {
+        objects.push((name, mtl, Vec::new()));
+    }
+}
+
+/// Round a position to a grid so nearly identical vertices compare equal.
 fn position_key(p: Vec3) -> (i64, i64, i64) {
     let q = |c: f64| (c * 1e6).round() as i64;
     (q(p.x), q(p.y), q(p.z))
@@ -164,7 +281,7 @@ fn parse_vec3(parts: &[&str], line_no: usize) -> Result<Vec3, String> {
     Ok(Vec3::new(num(parts[0])?, num(parts[1])?, num(parts[2])?))
 }
 
-// Turn a 1-based (or negative) .obj index into a 0-based one.
+/// Turn a 1-based (or negative) .obj index into a 0-based one.
 fn resolve(token: &str, count: usize, what: &str, line_no: usize) -> Result<usize, String> {
     let i: i64 = token.parse().map_err(|_| format!("line {line_no}: bad {what} index '{token}'"))?;
     let idx = if i > 0 {
@@ -180,7 +297,7 @@ fn resolve(token: &str, count: usize, what: &str, line_no: usize) -> Result<usiz
     Ok(idx as usize)
 }
 
-// Parse face corner step by step, individually: "v", "v/vt", "v//vn" or "v/vt/vn".
+/// Parse one face corner: "v", "v/vt", "v//vn" or "v/vt/vn".
 fn parse_corner(token: &str, n_vertices: usize, n_normals: usize, line_no: usize) -> Result<Corner, String> {
     let mut fields = token.split('/');
     let v = resolve(fields.next().unwrap_or(""), n_vertices, "vertex", line_no)?;
@@ -192,7 +309,6 @@ fn parse_corner(token: &str, n_vertices: usize, n_normals: usize, line_no: usize
     Ok((v, n))
 }
 
-// Test Cases
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,8 +380,9 @@ f 1//1 2//1 3//1
 
     #[test]
     fn duplicate_seam_vertices_share_one_normal() {
-        // Vertex 1 is duplicated (vertex 5), like a seam between patches.
-        // Both copies must get the averaged normal.
+        // Same fold as above, but vertex 1 is duplicated (vertex 5) for the
+        // second face, like a seam between patches. Both copies must get the
+        // averaged normal, not each face's own normal.
         let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 0 0 0\nf 1 2 3\nf 5 4 2\n";
         let m = parse_obj(text).unwrap();
         let expected = (Vec3::new(0.0, 0.0, 1.0) + Vec3::new(0.0, 1.0, 0.0)).normalize();
@@ -285,6 +402,24 @@ f 1//1 2//1 3//1
         assert_eq!(meshes[1].1.triangle_count(), 2);
         // Table's own mesh only keeps the 4 vertices its two faces use.
         assert_eq!(meshes[1].1.vertices.len(), 4);
+    }
+
+    #[test]
+    fn usemtl_groups_faces_by_material() {
+        let text = "mtllib car.mtl\no Body\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\n\
+                    usemtl Paint\nf 1 2 3\nusemtl Glass\nf 2 4 3\no Door\nusemtl Paint\nf 1 2 4\n";
+        let model = parse_obj(text).unwrap();
+        assert_eq!(model.mtllibs, vec!["car.mtl".to_string()]);
+        assert_eq!(model.material_names(), vec![("Paint".to_string(), 2), ("Glass".to_string(), 1)]);
+        let mesh = model.to_single_mesh(|_, _| grey());
+        assert_eq!(mesh.triangle_count(), 3); // all faces in one mesh
+    }
+
+    #[test]
+    fn mtl_colors_are_read() {
+        let colors = parse_mtl_colors("newmtl Paint\nKd 0.8 0.1 0.05\nnewmtl Tire\nKa 1 1 1\nKd 0.02 0.02 0.02\n");
+        assert_eq!(colors["Paint"], Color::new(0.8, 0.1, 0.05));
+        assert_eq!(colors["Tire"], Color::new(0.02, 0.02, 0.02));
     }
 
     #[test]

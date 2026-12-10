@@ -11,11 +11,17 @@ const SHADOW_BIAS:  f64 = 1e-2; // get rid of shadow acne through shadow rays of
 //   Mirror    perfect reflection, tinted by `specular` (chrome)
 //   Glass     solid glass with index of refraction `ior`: Fresnel reflection
 //             plus Snell refraction (the glass ball)
+//   ThinGlass a single glass sheet: Fresnel reflection, light passes straight
+//             through (car windows: one surface with no thickness)
+//   Coated    colored diffuse paint under a clear coat: Fresnel decides
+//             between a mirror reflection and the diffuse paint (car paint)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Surface {
     Diffuse,
     Mirror,
     Glass { ior: f64 },
+    ThinGlass { ior: f64 },
+    Coated { ior: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +66,22 @@ impl Material {
         Self {
             surface: Surface::Glass { ior },
             ..Self::new(tint, Color::new(1.0, 1.0, 1.0), 200.0)
+        }
+    }
+
+    // Final project: one sheet of glass (no thickness), for car windows.
+    pub fn thin_glass(ior: f64, tint: Color) -> Self {
+        Self {
+            surface: Surface::ThinGlass { ior },
+            ..Self::new(tint, Color::new(1.0, 1.0, 1.0), 200.0)
+        }
+    }
+
+    // Final project: car paint, a colored diffuse base under a clear coat (ior 1.5).
+    pub fn car_paint(color: Color) -> Self {
+        Self {
+            surface: Surface::Coated { ior: 1.5 },
+            ..Self::new(color, Color::new(0.6, 0.6, 0.6), 120.0)
         }
     }
 

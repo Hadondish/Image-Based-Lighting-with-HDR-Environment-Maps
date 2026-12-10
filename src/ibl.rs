@@ -1,5 +1,5 @@
 // Image-based lighting: color a ray using only the environment map.
-// (IBL lecture slide 17; Debevec 1998; Kajiya 1986.)
+// (IBL lecture slide 17)
 //
 // There are no lights and no shadow rays here. Every ray either hits
 // something, which sends ONE new ray onward, or escapes:
@@ -7,6 +7,8 @@
 //   mirror   -> tint * (what the reflected ray sees)
 //   glass    -> Fresnel chance F to reflect, otherwise refract (Snell)
 //   diffuse  -> albedo * (what ONE random ray from the surface sees)
+//   thin glass (car windows) -> Fresnel chance to reflect, otherwise straight through
+//   coated (car paint)       -> Fresnel chance of a mirror reflection, otherwise diffuse
 //
 // One random path is a very noisy guess; the render loop averages many per
 // pixel (render_ibl). A diffuse ray that runs into another object doesn't
@@ -71,16 +73,46 @@ pub fn trace_ibl(scene: &Scene, ray: &Ray, rng: &mut Rng, depth: u32) -> Color {
             }
         }
 
-        Surface::Diffuse => {
-            // A matte surface collects light from its whole hemisphere. Send
-            // ONE random direction, picked more often near the normal
-            // (cosine-weighted): then the Lambert cosine and 1/PI cancel,
-            // and the estimate is simply  albedo * (light found that way).
-            let dir = cosine_direction(n, rng);
-            let light = trace_ibl(scene, &Ray::new(above, dir), rng, depth + 1);
-            m.diffuse * limit(light, FIREFLY_CLAMP)
+        Surface::ThinGlass { ior } => {
+            // A window: one surface, no thickness. Reflect with the Fresnel
+            // chance, otherwise go straight through (picking up the tint).
+            let f = schlick(-d.dot(n), 1.0, ior);
+            if rng.next_f64() < f {
+                trace_ibl(scene, &Ray::new(above, reflect(d, n)), rng, depth + 1)
+            } else {
+                m.diffuse * trace_ibl(scene, &Ray::new(below, d), rng, depth + 1)
+            }
         }
+
+        Surface::Coated { ior } => {
+            // Car paint: a clear coat over colored paint. The coat reflects
+            // like glass (Fresnel: little straight on, a lot at grazing
+            // angles); the rest of the light reaches the paint (diffuse).
+            let f = schlick(-d.dot(n), 1.0, ior);
+            let shine = |rng: &mut Rng| trace_ibl(scene, &Ray::new(above, reflect(d, n)), rng, depth + 1);
+            if depth == 0 {
+                // Seen directly by the camera: trace BOTH and blend by Fresnel
+                // (less grain on the car than a coin flip, only at the first hit).
+                shine(rng) * f + diffuse_bounce(scene, above, n, m.diffuse, rng, depth) * (1.0 - f)
+            } else if rng.next_f64() < f {
+                shine(rng)
+            } else {
+                diffuse_bounce(scene, above, n, m.diffuse, rng, depth)
+            }
+        }
+
+        Surface::Diffuse => diffuse_bounce(scene, above, n, m.diffuse, rng, depth),
     }
+}
+
+/// A matte surface collects light from its whole hemisphere. Send ONE random
+/// direction, picked more often near the normal (cosine-weighted): then the
+/// Lambert cosine and 1/PI cancel, and the estimate is simply
+/// albedo * (light found that way).
+fn diffuse_bounce(scene: &Scene, origin: crate::vec3::Vec3, n: crate::vec3::Vec3, albedo: Color, rng: &mut Rng, depth: u32) -> Color {
+    let dir = cosine_direction(n, rng);
+    let light = trace_ibl(scene, &Ray::new(origin, dir), rng, depth + 1);
+    albedo * limit(light, FIREFLY_CLAMP)
 }
 
 /// Scale a sample down so no channel is above `max` (keeps its color).

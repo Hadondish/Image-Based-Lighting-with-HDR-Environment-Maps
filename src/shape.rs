@@ -31,9 +31,21 @@ pub trait Shape: Send + Sync {
         None
     }
 
+    // Final project: like local_intersect, but also says WHICH part was hit
+    // (for a mesh: the triangle), so a shape made of parts can give each part
+    // its own material (the car: paint, glass, tires, chrome in one mesh).
+    fn local_intersect_part(&self, local_ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3, usize)> {
+        self.local_intersect(local_ray, t_min, t_max).map(|(t, n)| (t, n, 0))
+    }
+
+    // The material of one part. Most shapes have just one material.
+    fn part_material(&self, _part: usize) -> Material {
+        *self.material()
+    }
+
     fn hit(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<Hit> {
         let local_ray = self.transform().ray_to_object(ray);
-        let (t, local_normal) = self.local_intersect(&local_ray, t_min, t_max)?;
+        let (t, local_normal, part) = self.local_intersect_part(&local_ray, t_min, t_max)?;
 
         let point = ray.at(t);
 
@@ -46,7 +58,7 @@ pub trait Shape: Send + Sync {
         }
 
         // Texture mapping: the picture's color becomes the diffuse color.
-        let mut material = *self.material();
+        let mut material = self.part_material(part);
         if let Some(tex_color) = self.texture_color(local_ray.at(t)) {
             material.diffuse = material.diffuse * tex_color;
         }

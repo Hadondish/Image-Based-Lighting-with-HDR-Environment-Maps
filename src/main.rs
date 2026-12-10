@@ -1,4 +1,5 @@
 mod camera;
+mod car_scene;
 mod envmap;
 mod film;
 mod ibl;
@@ -56,6 +57,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- diffuse 1 64   step 5: + matte balls on a matte floor, 64 samples/pixel
         cargo run --release -- testmap        step 6: lookup check, correct and mirrored (bug image)
         cargo run --release -- bvh 1 64       step 7: BVH vs linear search timing, teapot lit by the map
+        cargo run --release -- hero 1 16 640  step 8: the Porsche (exposure, samples, width; needs models/car.obj)
 */
  
 const WIDTH: u32 = 1024;
@@ -256,6 +258,17 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("glass.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 8: the Porsche hero image (car_scene.rs).
+    if scene_path.as_deref() == Some("hero") {
+        let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(16);
+        let width: u32 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(1920);
+        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width));
+        if let Err(e) = result {
+            eprintln!("{e}");
+        }
         return;
     }
 

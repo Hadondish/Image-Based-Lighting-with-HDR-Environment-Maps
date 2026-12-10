@@ -1,26 +1,26 @@
-// PolyMesh: a triangle mesh stored with the INDEXED method.
-//
-// Instead of storing three full positions per triangle (which repeats every
-// shared corner), the mesh keeps one list of unique vertices and one list of
-// normals. Each triangle just stores indices into those lists:
-//
-//   vertices:  [p0, p1, p2, p3, ...]        positions, each stored once
-//   normals:   [n0, n1, n2, ...]            vertex normals, each stored once
-//   triangles: [ { v: [0, 1, 2], n: [0, 0, 0] },  ... ]
-//                    ^ which 3 vertices    ^ which normal at each corner
-//
-// A triangle has its own normal index for each of its 3 corners, separate
-// from the vertex index. That is what lets ONE vertex have SEVERAL normals:
-// the apex of a pyramid is shared by 4 faces, and each face can point a
-// different normal at it (hard edges). When neighboring triangles point the
-// same averaged normal at a shared vertex, the surface shades smoothly.
-//
-// Hit testing: the whole-mesh hit loops over every triangle (linear search)
-// and calls the per-triangle hit, keeping the nearest. Each triangle uses the
-// Moller-Trumbore test, which returns t and the barycentric weights (u, v).
-// The shading normal is the weighted average of the 3 corner normals:
-//
-//   n = normalize( (1 - u - v) * n0  +  u * n1  +  v * n2 )
+//! PolyMesh: a triangle mesh stored with the INDEXED method.
+//!
+//! Instead of storing three full positions per triangle (which repeats every
+//! shared corner), the mesh keeps one list of unique vertices and one list of
+//! normals. Each triangle just stores indices into those lists:
+//!
+//!   vertices:  [p0, p1, p2, p3, ...]        positions, each stored once
+//!   normals:   [n0, n1, n2, ...]            vertex normals, each stored once
+//!   triangles: [ { v: [0, 1, 2], n: [0, 0, 0] },  ... ]
+//!                    ^ which 3 vertices    ^ which normal at each corner
+//!
+//! A triangle has its own normal index for each of its 3 corners, separate
+//! from the vertex index. That is what lets ONE vertex have SEVERAL normals:
+//! the apex of a pyramid is shared by 4 faces, and each face can point a
+//! different normal at it (hard edges). When neighboring triangles point the
+//! same averaged normal at a shared vertex, the surface shades smoothly.
+//!
+//! Hit testing: the whole-mesh hit loops over every triangle (linear search)
+//! and calls the per-triangle hit, keeping the nearest. Each triangle uses the
+//! Moller-Trumbore test, which returns t and the barycentric weights (u, v).
+//! The shading normal is the weighted average of the 3 corner normals:
+//!
+//!   n = normalize( (1 - u - v) * n0  +  u * n1  +  v * n2 )
 
 use crate::material::Material;
 use crate::ray::Ray;
@@ -60,6 +60,11 @@ pub struct PolyMesh {
     bvh_order: Vec<u32>,
     /// true: search the BVH. false: test every triangle (Stage 3 linear search).
     pub use_bvh: bool,
+    /// Final project: an optional material per triangle (an index into
+    /// `part_materials`), so a whole car is ONE mesh with one BVH.
+    /// Empty: every triangle uses `material`.
+    tri_material: Vec<u16>,
+    part_materials: Vec<Material>,
 }
 
 // Final project: a bounding volume hierarchy (BVH; Kay and Kajiya 1986).
@@ -110,6 +115,8 @@ impl PolyMesh {
             bvh,
             bvh_order,
             use_bvh: true,
+            tri_material: Vec::new(),
+            part_materials: Vec::new(),
         }
     }
 
@@ -134,6 +141,15 @@ impl PolyMesh {
     }
 
     /// Place the mesh in the world (translate / rotate / scale).
+    /// Give each triangle its own material: `per_triangle[i]` indexes `materials`.
+    pub fn with_triangle_materials(mut self, materials: Vec<Material>, per_triangle: Vec<u16>) -> Self {
+        assert_eq!(per_triangle.len(), self.triangles.len(), "one material index per triangle");
+        assert!(per_triangle.iter().all(|&m| (m as usize) < materials.len()), "material index out of range");
+        self.part_materials = materials;
+        self.tri_material = per_triangle;
+        self
+    }
+
     pub fn with_transform(mut self, transform: Transform) -> Self {
         self.transform = transform;
         self
@@ -184,10 +200,23 @@ impl Shape for PolyMesh {
 
     /// Whole-mesh hit: through the BVH, or by linear search.
     fn local_intersect(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3)> {
+        self.local_intersect_part(ray, t_min, t_max).map(|(t, n, _)| (t, n))
+    }
+
+    /// Same, but also says WHICH triangle was hit, so part_material can
+    /// look up that triangle's own material.
+    fn local_intersect_part(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3, usize)> {
         if self.use_bvh {
-            self.intersect_bvh(ray, t_min, t_max)
+            self.intersect_bvh_part(ray, t_min, t_max)
         } else {
-            self.intersect_linear(ray, t_min, t_max)
+            self.intersect_linear_part(ray, t_min, t_max)
+        }
+    }
+
+    fn part_material(&self, triangle: usize) -> Material {
+        match self.tri_material.get(triangle) {
+            Some(&m) => self.part_materials[m as usize],
+            None => self.material,
         }
     }
 }
@@ -195,6 +224,16 @@ impl Shape for PolyMesh {
 impl PolyMesh {
     /// Stage 3: linear search over every triangle, keep the nearest.
     pub fn intersect_linear(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3)> {
+        self.intersect_linear_part(ray, t_min, t_max).map(|(t, n, _)| (t, n))
+    }
+
+    /// BVH search (below), without the triangle number.
+    pub fn intersect_bvh(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3)> {
+        self.intersect_bvh_part(ray, t_min, t_max).map(|(t, n, _)| (t, n))
+    }
+
+    /// Linear search that also returns the triangle number.
+    fn intersect_linear_part(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3, usize)> {
         // Cheap early-out: skip all triangles if the ray misses the bounding box.
         if !ray_hits_box(ray, self.bounds, t_min, t_max) {
             return None;
@@ -204,7 +243,7 @@ impl PolyMesh {
         for i in 0..self.triangles.len() {
             if let Some((t, n)) = self.hit_triangle(i, ray, t_min, t_max) {
                 t_max = t; // later triangles must be closer than this
-                closest = Some((t, n));
+                closest = Some((t, n, i));
             }
         }
         closest
@@ -214,7 +253,7 @@ impl PolyMesh {
     /// reaches beyond the closest hit found so far) is skipped with everything
     /// inside it. The nearer child is visited first, so a close hit is found
     /// early and shrinks t_max, which then rules out more of the farther boxes.
-    pub fn intersect_bvh(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3)> {
+    fn intersect_bvh_part(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3, usize)> {
         if self.bvh.is_empty() {
             return None;
         }
@@ -236,7 +275,7 @@ impl PolyMesh {
                 for &tri in &self.bvh_order[first..first + node.count as usize] {
                     if let Some((t, n)) = self.hit_triangle(tri as usize, ray, t_min, t_max) {
                         t_max = t;
-                        closest = Some((t, n));
+                        closest = Some((t, n, tri as usize));
                     }
                 }
             } else {
@@ -521,6 +560,21 @@ mod tests {
 
     fn toward_neg_z(x: f64, y: f64) -> Ray {
         Ray::new(Vec3::new(x, y, 5.0), Vec3::new(0.0, 0.0, -1.0))
+    }
+
+    #[test]
+    fn each_triangle_keeps_its_own_material() {
+        // Two triangles side by side, red on the left, blue on the right.
+        let red = Material::lambert(Color::new(1.0, 0.0, 0.0));
+        let blue = Material::lambert(Color::new(0.0, 0.0, 1.0));
+        let v = vec![
+            Vec3::new(-2.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(-1.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0),
+        ];
+        let mesh = PolyMesh::flat(v, &[[0, 1, 2], [3, 4, 5]], red).with_triangle_materials(vec![red, blue], vec![0, 1]);
+        let hit_at = |x: f64| mesh.hit(&Ray::new(Vec3::new(x, 0.3, 5.0), Vec3::new(0.0, 0.0, -1.0)), 1e-6, f64::INFINITY).unwrap();
+        assert_eq!(hit_at(-1.0).material, red);
+        assert_eq!(hit_at(1.0).material, blue);
     }
 
     #[test]

@@ -1,0 +1,97 @@
+# Kd = glTF base color (times the average of its texture, if any)
+newmtl gloss_PorschemetaL_L
+Kd 0.0824 0.0824 0.0824
+newmtl matte_PorschePorsche_911TurboS992_2021SeatBelt_a_Coloured_1_Hard_T
+Kd 0.1255 0.1255 0.1255
+newmtl gloss_Plastic_R
+Kd 0.0118 0.0118 0.0118
+newmtl glass_PorschePorsche_911TurboS992_2021LightFront_a_GlassInnerPatte
+Kd 0.0000 0.0000 0.0000
+newmtl glass_light_glass
+Kd 0.0000 0.0000 0.0000
+newmtl gloss_PorschePorsche_911TurboS992_2021LightRear_a_PatternANoAlpha_
+Kd 0.8000 0.0000 0.0000
+newmtl chrome_PorscheDisplay
+Kd 0.0003 0.0003 0.0003
+newmtl paint_PorschePorsche_911TurboS992_2021RegionA1
+Kd 0.2078 0.2549 0.2745
+newmtl matte_PorschePorsche_911TurboS992_2021Interior_a_PatternRidgesA_1_
+Kd 0.0627 0.0627 0.0627
+newmtl matte_PorschePorsche_911TurboS992_2021Interior_a_PatternBNoAlpha_1
+Kd 0.0078 0.0078 0.0078
+newmtl chrome_Lignt_In
+Kd 0.1562 0.1552 0.1562
+newmtl matte_INT_Normal_L
+Kd 0.0118 0.0118 0.0118
+newmtl matte_PorschePorsche_911TurboS992_2021Interior_a_Coloured_1_Hard_T
+Kd 0.0275 0.0275 0.0275
+newmtl matte_plastic_int
+Kd 0.0118 0.0118 0.0118
+newmtl matte_leather_int_1
+Kd 0.0118 0.0118 0.0118
+newmtl chrome_chrome
+Kd 0.7843 0.7843 0.7843
+newmtl gloss_Plastic_SH
+Kd 0.0275 0.0275 0.0275
+newmtl matte_chassis
+Kd 0.0000 0.0000 0.0000
+newmtl gloss_PorschePorsche_911TurboS992_2021Exterior_a_PatternANoAlpha_1
+Kd 0.0039 0.0039 0.0039
+newmtl matte_radiaator
+Kd 0.0285 0.0285 0.0285
+newmtl gloss_Porschehood_light
+Kd 0.1758 0.1758 0.1758
+newmtl matte_PorschePorsche_911TurboS992_2021Boot_a_Details_1_Hard_NonTex
+Kd 0.0196 0.0196 0.0196
+newmtl chrome_badges
+Kd 0.6839 0.4858 0.2229
+newmtl matte_Porschered_plastic
+Kd 0.8000 0.0000 0.0000
+newmtl matte_carpet
+Kd 0.0196 0.0196 0.0196
+newmtl gloss_material
+Kd 0.1333 0.1333 0.1333
+newmtl matte_Pattern_A
+Kd 0.0078 0.0078 0.0078
+newmtl matte_alcantara
+Kd 0.0784 0.0784 0.0784
+newmtl chrome_PorschePorsche_911TurboS992_2021LightRear_a_PatternReflector
+Kd 0.8000 0.8000 0.8000
+newmtl gloss_Rlight_map
+Kd 0.3510 0.3510 0.3510
+newmtl glass_PorschePorsche_911TurboS992_2021LightRear_a_GlassInnerPatter
+Kd 0.0392 0.0392 0.0392
+newmtl glass_red_glass
+Kd 0.5020 0.0000 0.0000
+newmtl glass_glass
+Kd 0.0000 0.0000 0.0000
+newmtl gloss_PorscheCarbon
+Kd 0.0039 0.0038 0.0039
+newmtl matte_Int_til
+Kd 0.0118 0.0118 0.0118
+newmtl matte_PorschePorsche_911TurboS992_2021Interior_a_StitchesZones_1_H
+Kd 0.0078 0.0078 0.0078
+newmtl matte_Porscheint_pattern_C
+Kd 0.0431 0.0431 0.0431
+newmtl chrome_mirror
+Kd 0.5020 0.5020 0.5020
+newmtl gloss_Light_Normal_B
+Kd 0.0431 0.0431 0.0431
+newmtl gloss_Light_T
+Kd 0.1711 0.1711 0.1711
+newmtl gloss_glass_surr
+Kd 0.0000 0.0000 0.0000
+newmtl gloss_Exterior_Pattern_B
+Kd 0.0039 0.0039 0.0039
+newmtl matte_PorschePorsche_911TurboS992_2021Exterior_a_ManufacturerPlate
+Kd 0.0166 0.0166 0.0166
+newmtl gloss_caliper_color
+Kd 0.8706 0.6039 0.0000
+newmtl gloss_PorschePorsche_911TurboS992_2021_Wheel01ARegionA1
+Kd 0.0078 0.0078 0.0078
+newmtl gloss_PorschePorsche_911TurboS992_2021_Wheel01A01Rim_a_Base_1_Hard
+Kd 0.0000 0.0000 0.0000
+newmtl matte_PorschePorsche_911TurboS992_2021_Wheel01A01BrakeDisc_a_Ceram
+Kd 0.0000 0.0000 0.0000
+newmtl tire_tire
+Kd 0.0157 0.0157 0.0157
