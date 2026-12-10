@@ -1,3 +1,4 @@
+mod asphalt;
 mod camera;
 mod car_scene;
 mod envmap;

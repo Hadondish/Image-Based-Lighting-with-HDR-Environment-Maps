@@ -15,7 +15,7 @@ use crate::envmap::EnvMap;
 use crate::film::Film;
 use crate::material::Material;
 use crate::obj;
-use crate::plane::Plane;
+use crate::asphalt::AsphaltGround;
 use crate::polymesh::PolyMesh;
 use crate::render::render_ibl;
 use crate::scene::Scene;
@@ -108,7 +108,7 @@ pub fn hero_camera(aspect: f64) -> Camera {
 pub fn hero_scene(car: PolyMesh, env: EnvMap) -> Scene {
     let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
     scene.set_environment(env);
-    scene.add(Plane::ground(0.0, Material::lambert(Color::new(0.09, 0.09, 0.095)))); // dark ground (asphalt: step 9)
+    scene.add(AsphaltGround::new(0.0, true)); // procedural asphalt with parking lines (asphalt.rs)
     scene.add(Sphere::new(Vec3::new(4.45, 0.55, 2.35), 0.55, Material::glass(1.5, Color::new(0.97, 0.98, 0.98))));
     scene.add(Sphere::new(Vec3::new(-3.6, 0.42, 0.9), 0.42, Material::mirror(Color::new(0.9, 0.9, 0.9))));
     scene.add(car);
