@@ -1,3 +1,4 @@
+use crate::envmap::EnvMap;
 use crate::light::PointLight;
 use crate::material::shade_pixel;
 use crate::ray::Ray;
@@ -7,12 +8,15 @@ use crate::vec3::{Color, Vec3};
 pub const T_MIN: f64 = 1e-6;
 
 
-pub struct Scene { 
+pub struct Scene {
     pub objects: Vec<Box<dyn Shape>>,
     pub lights: Vec<PointLight>,
     pub background: Color,
 
-    pub ambient: Color // Ambient Color
+    pub ambient: Color, // Ambient Color
+
+    // the HDR photograph of the light (None = flat background)
+    pub env: Option<EnvMap>,
 }
 
 impl Scene {
@@ -22,6 +26,7 @@ impl Scene {
             lights: Vec::new(),
             background,
             ambient,
+            env: None,
         }
     }
 
@@ -31,6 +36,19 @@ impl Scene {
 
     pub fn add_light(&mut self, light: PointLight) {
         self.lights.push(light);
+    }
+
+    pub fn set_environment(&mut self, env: EnvMap) {
+        self.env = Some(env);
+    }
+
+    // Light arriving from direction d when a ray escapes the scene:
+    // the environment map if there is one, otherwise the flat background.
+    pub fn environment(&self, d: Vec3) -> Color {
+        match &self.env {
+            Some(env) => env.environment(d),
+            None => self.background,
+        }
     }
 
     pub fn closest_hit(&self, ray: &Ray) -> Option<Hit> {
@@ -48,7 +66,7 @@ impl Scene {
 
     pub fn in_shadow(&self, point: Vec3, dir: Vec3, distance: f64) -> bool {
         let shadow_ray = Ray::new(point, dir);
-        self.objects 
+        self.objects
             .iter()
             .any(|obj| obj.hit(&shadow_ray, T_MIN, distance).is_some())
 
@@ -57,7 +75,8 @@ impl Scene {
     pub fn trace(&self, ray: &Ray) -> Color {
         match self.closest_hit(ray) {
             Some(hit) => shade_pixel(self, &hit, ray),
-            None => self.background,
+            // Miss: the ray escapes, so return the light from that direction
+            None => self.environment(ray.direction()),
         }
     }
 }
@@ -69,36 +88,36 @@ mod tests {
     use crate::material::Material;
     use crate::plane::Plane;
     use crate::sphere::Sphere;
- 
+
     fn black() -> Color {
         Color::new(0.0, 0.0, 0.0)
     }
- 
+
     fn mat(r: f64, g: f64, b: f64) -> Material {
         Material::lambert(Color::new(r, g, b))
     }
- 
+
     #[test]
     fn nearest_shape_wins_regardless_of_order() {
         //Sphere on the ground
         let sphere = Sphere::new(Vec3::new(0.0, 1.0, 0.0), 1.0, mat(1.0, 0.0, 0.0));
         let ground = Plane::ground(0.0, mat(0.0, 1.0, 0.0));
         let ray = Ray::new(Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
- 
+
         let mut a = Scene::new(black(), black());
         a.add(ground);
         a.add(sphere.clone());
         let mut b = Scene::new(black(), black());
         b.add(sphere);
         b.add(ground);
- 
+
         for scene in [a, b] {
             let hit = scene.closest_hit(&ray).unwrap();
-            assert!((hit.t - 8.0).abs() < 1e-9); 
+            assert!((hit.t - 8.0).abs() < 1e-9);
             assert_eq!(hit.material, mat(1.0, 0.0, 0.0));
         }
     }
- 
+
     #[test]
     fn miss_is_background() {
         let bg = Color::new(0.2, 0.3, 0.4);
@@ -107,7 +126,16 @@ mod tests {
         assert!(scene.closest_hit(&ray).is_none());
         assert_eq!(scene.trace(&ray), bg);
     }
- 
+
+    #[test]
+    fn miss_is_environment_when_there_is_one() {
+        // A 1x1 map is the same light in every direction.
+        let mut scene = Scene::new(Color::new(0.2, 0.3, 0.4), black());
+        scene.set_environment(EnvMap::from_pixels(1, 1, vec![Color::new(5.0, 4.0, 3.0)]));
+        let ray = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.0));
+        assert_eq!(scene.trace(&ray), Color::new(5.0, 4.0, 3.0));
+    }
+
     #[test]
     fn point_under_sphere_is_in_shadow() {
         let mut scene = Scene::new(black(), black());
@@ -115,10 +143,10 @@ mod tests {
         let up = Vec3::new(0.0, 1.0, 0.0);
         // Light straight above at y = 10, sphere in between.
         assert!(scene.in_shadow(Vec3::new(0.0, 0.0, 0.0), up, 10.0));
-        
+
         assert!(!scene.in_shadow(Vec3::new(5.0, 0.0, 0.0), up, 10.0));
     }
- 
+
     #[test]
     fn objects_beyond_the_light_do_not_cast_shadows() {
         let mut scene = Scene::new(black(), black());

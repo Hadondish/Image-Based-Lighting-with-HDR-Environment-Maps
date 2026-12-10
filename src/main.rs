@@ -1,4 +1,5 @@
 mod camera;
+mod envmap;
 mod film;
 mod light;
 mod mat4;
@@ -15,6 +16,7 @@ mod texture;
 mod transform;
 mod vec3;
  
+use envmap::EnvMap;
 use camera::Camera;
 use film::Film;
 use light::PointLight;
@@ -178,6 +180,24 @@ fn save(name: &str, scene: &Scene, camera: &Camera) {
  
 fn main() {
     let scene_path = std::env::args().nth(1);
+
+        // step 1: the environment map as the background.
+    if scene_path.as_deref() == Some("envtest") {
+        let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.1, 0.1, 0.1));
+        match EnvMap::load("envmaps/env.hdr") {
+            Ok(mut env) => {
+                env.rotation_deg = 90.0; // the skyline straight ahead
+                scene.set_environment(env);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        }
+        let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 60.0, ASPECT);
+        save("envtest.png", &scene, &cam);
+        return;
+    }
 
     // Texture mapping assignment: cargo run --release -- earth
     if scene_path.as_deref() == Some("earth") {
