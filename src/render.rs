@@ -1,6 +1,6 @@
-
 use crate::camera::Camera;
 use crate::film::Film;
+use crate::ibl::trace_ibl;
 use crate::scene::Scene;
 use crate::vec3::Color;
 
@@ -24,6 +24,31 @@ pub fn render(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
                     // Film row
                     let t = 1.0 - (y as f64 + oy) / h;
                     sum = sum + scene.trace(&camera.get_ray(s, t));
+                }
+            }
+            film.set_pixel(x, y, sum * inv_count);
+        }
+    }
+}
+
+// Final project: the same loop as `render`, but each ray is colored by the
+// image-based-lighting tracer (ibl.rs) instead of point-light shading.
+pub fn render_ibl(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
+    assert!(samples >= 1, "Needs one sample per pixel");
+    let (w, h) = (film.width() as f64, film.height() as f64);
+    let n = samples as f64;
+    let inv_count = 1.0 / (n * n);
+
+    for y in 0..film.height() {
+        for x in 0..film.width() {
+            let mut sum = Color::new(0.0, 0.0, 0.0);
+            for sy in 0..samples {
+                for sx in 0..samples {
+                    let ox = (sx as f64 + 0.5) / n;
+                    let oy = (sy as f64 + 0.5) / n;
+                    let s = (x as f64 + ox) / w;
+                    let t = 1.0 - (y as f64 + oy) / h;
+                    sum = sum + trace_ibl(scene, &camera.get_ray(s, t), 0);
                 }
             }
             film.set_pixel(x, y, sum * inv_count);
@@ -108,5 +133,15 @@ mod tests {
             })
         });
         assert!(blended);
+    }
+
+    #[test]
+    fn ibl_render_of_an_empty_scene_is_the_map() {
+        // Nothing to hit: every pixel is the environment's light.
+        let mut scene = Scene::new(bg(), Color::new(0.0, 0.0, 0.0));
+        scene.set_environment(crate::envmap::EnvMap::from_pixels(1, 1, vec![Color::new(3.0, 2.0, 1.0)]));
+        let mut film = Film::new(8, 8);
+        render_ibl(&scene, &camera_at(Vec3::new(0.0, 0.0, 5.0), 1.0), &mut film, 1);
+        assert_eq!(film.get_pixel(4, 4), Color::new(3.0, 2.0, 1.0));
     }
 }

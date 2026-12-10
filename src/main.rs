@@ -1,10 +1,12 @@
 mod camera;
 mod envmap;
 mod film;
+mod ibl;
 mod light;
 mod mat4;
 mod material;
 mod obj;
+mod optics;
 mod plane;
 mod polymesh;
 mod ray;
@@ -24,7 +26,7 @@ use light::PointLight;
 use material::Material;
 use plane::Plane;
 use polymesh::{dome, pyramid};
-use render::render;
+use render::{render, render_ibl};
 use scene::Scene;
 use sphere::Sphere;
 use std::time::Instant;
@@ -48,6 +50,7 @@ use vec3::{Color, Vec3};
     Final project (needs envmaps/env.hdr):
         cargo run --release -- envtest        environment map background, tone mapped
         cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
+        cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
 */
  
 const WIDTH: u32 = 1024;
@@ -194,8 +197,43 @@ fn save_tonemapped(name: &str, scene: &Scene, camera: &Camera, exposure_stops: f
     println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops)", start.elapsed().as_secs_f64());
 }
  
+/// Image-based lighting render (ibl.rs), tone mapped.
+fn save_ibl(name: &str, scene: &Scene, camera: &Camera, exposure_stops: f64) {
+    let start = Instant::now();
+    let mut film = Film::new(WIDTH, HEIGHT);
+    render_ibl(scene, camera, &mut film, SAMPLES);
+    film.save_tonemapped(name, stops(exposure_stops), ToneOperator::Reinhard)
+        .expect("failed to write image");
+    println!("Wrote {name} in {:.1}s (exposure {exposure_stops:+} stops)", start.elapsed().as_secs_f64());
+}
+
+/// The Shanghai map, turned so the skyline is straight ahead.
+fn shanghai() -> Result<EnvMap, String> {
+    let mut env = EnvMap::load("envmaps/env.hdr")?;
+    env.rotation_deg = 90.0;
+    Ok(env)
+}
+
 fn main() {
     let scene_path = std::env::args().nth(1);
+    // Optional exposure in stops as the 2nd argument, e.g. `mirror 1`.
+    let exposure: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+
+    // Final project, step 3: a chrome ball lit only by the environment map.
+    if scene_path.as_deref() == Some("mirror") {
+        let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
+        match shanghai() {
+            Ok(env) => scene.set_environment(env),
+            Err(e) => {
+                eprintln!("{e}");
+                return;
+            }
+        }
+        scene.add(Sphere::new(Vec3::new(0.0, 1.0, 0.0), 1.0, Material::mirror(Color::new(0.9, 0.9, 0.9))));
+        let cam = Camera::new(Vec3::new(0.0, 1.0, 4.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
+        save_ibl("mirror.png", &scene, &cam, exposure);
+        return;
+    }
 
     // Final project, steps 1-2: the environment map as the background, tone mapped.
     if scene_path.as_deref() == Some("envtest") {
@@ -211,8 +249,6 @@ fn main() {
             }
         }
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 60.0, ASPECT);
-        // Optional exposure in stops: cargo run --release -- envtest 1
-        let exposure: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
         save_tonemapped("envtest.png", &scene, &cam, exposure);
         return;
     }

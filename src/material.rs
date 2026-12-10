@@ -5,17 +5,30 @@ use crate::vec3::Color;
 
 const SHADOW_BIAS:  f64 = 1e-2; // get rid of shadow acne through shadow rays off surface
 
+//  how light leaves a surface. Both the point-light shader
+// (shade_pixel) and the image-based-lighting tracer (ibl.rs) read this.
+//   Diffuse   matte / Blinn-Phong, the surfaces from earlier stages
+//   Mirror    perfect reflection, tinted by `specular` (chrome)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Surface {
+    Diffuse,
+    Mirror,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Material {
 
     // Diffuse Color, base color under light
     pub diffuse: Color,
     
-    //Specular Color
+    //Specular Color (for a mirror: how much of each color it reflects)
     pub specular: Color,
 
     // Phong Power p
     pub shininess: f64,
+
+    // Final project: what kind of surface this is
+    pub surface: Surface,
 }
 
 impl Material {
@@ -25,6 +38,7 @@ impl Material {
             diffuse,
             specular,
             shininess,
+            surface: Surface::Diffuse,
         }
     }
 
@@ -35,6 +49,14 @@ impl Material {
     pub fn blinn_phong(diffuse: Color, specular_strength: f64, shininess: f64) -> Self {
         let s = specular_strength;
         Self::new(diffuse, Color::new(s,s,s), shininess)
+    }
+
+    // Final project: a mirror that reflects `tint` of the light (0.9 grey = chrome).
+    pub fn mirror(tint: Color) -> Self {
+        Self {
+            surface: Surface::Mirror,
+            ..Self::new(Color::new(0.0, 0.0, 0.0), tint, 200.0)
+        }
     }
 }
 
@@ -113,5 +135,14 @@ mod tests {
         assert!((c.x - 0.88).abs() < EPS); 
         assert!((c.y - 0.44).abs() < EPS); 
         assert!((c.z - 0.22).abs() < EPS); 
+    }
+
+    #[test]
+    fn old_materials_are_diffuse_and_mirror_is_mirror() {
+        assert_eq!(Material::lambert(white()).surface, Surface::Diffuse);
+        assert_eq!(Material::blinn_phong(white(), 0.5, 20.0).surface, Surface::Diffuse);
+        let chrome = Material::mirror(Color::new(0.9, 0.9, 0.9));
+        assert_eq!(chrome.surface, Surface::Mirror);
+        assert_eq!(chrome.specular, Color::new(0.9, 0.9, 0.9));
     }
 }
