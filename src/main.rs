@@ -51,7 +51,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- earth
     (needs textures/earth-map.jpg)
 
-    (needs envmaps/env.hdr):
+     (needs envmaps/env.hdr):
         cargo run --release -- envtest        environment map background, tone mapped
         cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
         cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
@@ -63,6 +63,8 @@ use vec3::{Color, Vec3};
         cargo run --release -- hero 1 256 1280 puddles   step 10: the same with rain puddles
         cargo run --release -- hero 1 16 1280 uniform    step 11: without importance sampling (the before image)
         cargo run --release -- compare 1 64 1280         step 12: point lights vs the HDR map
+        cargo run --release -- hero 1 256 1920 near      step 13: glass ball near the bumper (or: beside)
+        cargo run --release -- bench 1                   step 13: the measurement -> bench.md
 */
  
 const WIDTH: u32 = 1024;
@@ -266,6 +268,15 @@ fn main() {
         return;
     }
 
+    // Final project, step 13: the measurement (noise and time, uniform vs
+    // importance sampling), written to bench.md.
+    if scene_path.as_deref() == Some("bench") {
+        if let Err(e) = shanghai().and_then(|env| car_scene::bench(env, exposure)) {
+            eprintln!("{e}");
+        }
+        return;
+    }
+
     // Final project, step 12: point lights vs the HDR map, same scene and camera.
     if scene_path.as_deref() == Some("compare") {
         let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(64);
@@ -282,11 +293,20 @@ fn main() {
     if scene_path.as_deref() == Some("hero") {
         let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(16);
         let width: u32 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(1920);
-        // Optional words after the width, in any order: puddles, uniform.
+        // Optional words after the width, in any order: puddles, uniform,
+        // and near or beside (where the glass ball goes; default in front).
         let words: Vec<String> = std::env::args().skip(5).collect();
-        let puddles = words.iter().any(|w| w == "puddles");
-        let importance = !words.iter().any(|w| w == "uniform");
-        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width, puddles, importance));
+        let has = |word: &str| words.iter().any(|w| w == word);
+        let puddles = has("puddles");
+        let importance = !has("uniform");
+        let ball = if has("near") {
+            car_scene::BallPlace::Near
+        } else if has("beside") {
+            car_scene::BallPlace::Beside
+        } else {
+            car_scene::BallPlace::Front
+        };
+        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width, puddles, importance, ball));
         if let Err(e) = result {
             eprintln!("{e}");
         }

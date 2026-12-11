@@ -33,7 +33,7 @@ pub fn render(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
     }
 }
 
-// Final project: image-based lighting render.
+//  image-based lighting render.
 //   - `spp` random paths per pixel (samples per pixel), each through a random
 //     spot inside the pixel (jittered), averaged in LINEAR light. Tone mapping
 //     happens later, when saving: average first, tone map last.
@@ -41,6 +41,14 @@ pub fn render(scene: &Scene, camera: &Camera, film: &mut Film, samples: u32) {
 //     image is the same on every run.
 //   - Rows are rendered in parallel on all CPU cores with rayon.
 pub fn render_ibl(scene: &Scene, camera: &Camera, film: &mut Film, spp: u32) {
+    render_ibl_seeded(scene, camera, film, spp, 0);
+}
+
+// the same, with a `seed` that changes every pixel's random numbers.
+// Two renders with different seeds have independent noise; the benchmark
+// uses that to make a reference image that doesn't share the test's noise.
+// Seed 0 gives exactly the same image as before.
+pub fn render_ibl_seeded(scene: &Scene, camera: &Camera, film: &mut Film, spp: u32, seed: u64) {
     assert!(spp >= 1, "Needs one sample per pixel");
     let (width, height) = (film.width(), film.height());
     let (w, h) = (width as f64, height as f64);
@@ -50,7 +58,7 @@ pub fn render_ibl(scene: &Scene, camera: &Camera, film: &mut Film, spp: u32) {
         .map(|y| {
             (0..width)
                 .map(|x| {
-                    let mut rng = Rng::new(((y as u64) << 32) | x as u64);
+                    let mut rng = Rng::new((((y as u64) << 32) | x as u64) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                     let mut sum = Color::new(0.0, 0.0, 0.0);
                     for _ in 0..spp {
                         let s = (x as f64 + rng.next_f64()) / w;
