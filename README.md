@@ -20,7 +20,7 @@ Hero Image
 ![1796962371992](image/README/1796962371992.png)
 
 
-Video Link: https://www.youtube.com/watch?v=E7fxwkQo4gI
+Video Link: https://www.loom.com/share/df3e62fc9e9b437a8f737f5bbe6fde5c
 
 
 
