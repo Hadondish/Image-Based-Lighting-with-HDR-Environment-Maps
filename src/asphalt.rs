@@ -9,13 +9,16 @@
 //   stones   about 1 in 12 tiny cells is a lighter grey stone chip
 //   stains   a few faint darker patches
 //   paint    white parking-space lines (worn at the edges)
+//   puddles  (optional) where large-scale noise is high, rainwater lies on
+//            the asphalt; `is_puddle` marks those spots and AsphaltGround
+//            gives them a water material
 //
 // `AsphaltGround` is the ground plane that uses it: a normal Plane whose
 // texture_color is the asphalt color at the hit point.
 // Coordinates are world (x, z) in meters, the car is ~4.5 long along X.
 // The result is the asphalt's albedo (its diffuse color).
 
-use crate::material::Material;
+use crate::material::{Material, Surface};
 use crate::plane::Plane;
 use crate::ray::Ray;
 use crate::shape::Shape;
@@ -97,6 +100,12 @@ pub fn asphalt_color(x: f64, z: f64, with_lines: bool) -> Color {
     c
 }
 
+/// Is there a puddle at world position (x, z)? Low-frequency noise above a
+/// threshold gives irregular, rounded puddles a meter or two across.
+pub fn is_puddle(x: f64, z: f64) -> bool {
+    fbm(x * 0.32 + 7.0, z * 0.32 + 3.0, 4, 57) > 0.55
+}
+
 /// Coverage (0..1) of white parking lines: two long lines either side of the
 /// car (parallel to X) and a short end line behind it.
 fn parking_line(x: f64, z: f64) -> Option<f64> {
@@ -120,13 +129,16 @@ fn parking_line(x: f64, z: f64) -> Option<f64> {
 pub struct AsphaltGround {
     plane: Plane,
     lines: bool,
+    /// Rain puddles: spots where the surface is water.
+    puddles: bool,
 }
 
 impl AsphaltGround {
-    pub fn new(y: f64, lines: bool) -> Self {
+    pub fn new(y: f64, lines: bool, puddles: bool) -> Self {
         Self {
             plane: Plane::ground(y, Material::lambert(Color::new(1.0, 1.0, 1.0))),
             lines,
+            puddles,
         }
     }
 }
@@ -142,6 +154,29 @@ impl Shape for AsphaltGround {
 
     fn local_intersect(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3)> {
         self.plane.local_intersect(ray, t_min, t_max)
+    }
+
+    /// Part 0 = dry asphalt, part 1 = puddle (only when puddles are on).
+    fn local_intersect_part(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<(f64, Vec3, usize)> {
+        let (t, n) = self.local_intersect(ray, t_min, t_max)?;
+        let p = ray.at(t);
+        let part = if self.puddles && is_puddle(p.x, p.z) { 1 } else { 0 };
+        Some((t, n, part))
+    }
+
+    /// A puddle is a flat water surface over the asphalt: a clear coat with
+    /// water's index of refraction (1.33). Fresnel makes it reflect strongly
+    /// at the low angles the camera sees it from, so it mirrors the city.
+    /// Underneath, the asphalt is darker (55%) because it is wet.
+    fn part_material(&self, part: usize) -> Material {
+        if part == 1 {
+            Material {
+                surface: Surface::Coated { ior: 1.33 },
+                ..Material::lambert(Color::new(0.55, 0.55, 0.55))
+            }
+        } else {
+            *self.material()
+        }
     }
 
     /// The ground is only moved up or down, so the local (x, z) are the
@@ -190,11 +225,32 @@ mod tests {
 
     #[test]
     fn ground_hit_gets_the_asphalt_color() {
-        let ground = AsphaltGround::new(0.0, false);
+        let ground = AsphaltGround::new(0.0, false, false);
         let ray = Ray::new(Vec3::new(2.0, 3.0, -1.0), Vec3::new(0.0, -1.0, 0.0));
         let hit = ground.hit(&ray, 1e-4, f64::INFINITY).unwrap();
         assert!((hit.t - 3.0).abs() < 1e-9);
         let expected = asphalt_color(2.0, -1.0, false);
         assert!((hit.material.diffuse.x - expected.x).abs() < 1e-9);
+    }
+
+    #[test]
+    fn puddles_are_water_and_only_when_turned_on() {
+        // find a spot that is a puddle
+        let mut spot = None;
+        'search: for i in 0..200 {
+            for j in 0..200 {
+                let (x, z) = (i as f64 * 0.1 - 10.0, j as f64 * 0.1 - 10.0);
+                if is_puddle(x, z) {
+                    spot = Some((x, z));
+                    break 'search;
+                }
+            }
+        }
+        let (x, z) = spot.expect("no puddle anywhere in a 20 m square");
+        let down = Ray::new(Vec3::new(x, 2.0, z), Vec3::new(0.0, -1.0, 0.0));
+        let wet = AsphaltGround::new(0.0, false, true).hit(&down, 1e-4, f64::INFINITY).unwrap();
+        assert!(matches!(wet.material.surface, Surface::Coated { .. }));
+        let dry = AsphaltGround::new(0.0, false, false).hit(&down, 1e-4, f64::INFINITY).unwrap();
+        assert!(!matches!(dry.material.surface, Surface::Coated { .. }));
     }
 }

@@ -59,6 +59,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- testmap        step 6: lookup check, correct and mirrored (bug image)
         cargo run --release -- bvh 1 64       step 7: BVH vs linear search timing, teapot lit by the map
         cargo run --release -- hero 1 16 640  step 8: the Porsche (exposure, samples, width; needs models/car.obj)
+        cargo run --release -- hero 1 256 1280 puddles   step 10: the same with rain puddles
 */
  
 const WIDTH: u32 = 1024;
@@ -266,7 +267,8 @@ fn main() {
     if scene_path.as_deref() == Some("hero") {
         let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(16);
         let width: u32 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(1920);
-        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width));
+        let puddles = std::env::args().nth(5).as_deref() == Some("puddles");
+        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width, puddles));
         if let Err(e) = result {
             eprintln!("{e}");
         }

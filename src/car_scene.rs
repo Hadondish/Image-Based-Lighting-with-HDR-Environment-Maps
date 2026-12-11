@@ -1,9 +1,10 @@
 // Final project scene: the Porsche on the ground beside a glass ball and a
 // chrome ball, lit only by the HDR environment map (Project G hero image).
 //
-//   cargo run --release -- hero EXPOSURE SAMPLES [WIDTH]
+//   cargo run --release -- hero EXPOSURE SAMPLES [WIDTH] [puddles]
 //   e.g. cargo run --release -- hero 1 16 640     quick preview, 640 x 360
 //        cargo run --release -- hero 1 1024       final, 1920 x 1080
+//        cargo run --release -- hero 1 256 1280 puddles   wet ground -> hero_puddles.png
 //
 // The car is models/car.obj (converted from the Sketchfab glTF by
 // tools/gltf_to_obj.py). Its parts keep their own materials: each material
@@ -104,30 +105,32 @@ pub fn hero_camera(aspect: f64) -> Camera {
     Camera::new(Vec3::new(6.9, 1.0, 5.6), Vec3::new(0.3, 0.6, -0.4), Vec3::new(0.0, 1.0, 0.0), 36.0, aspect)
 }
 
-/// The hero scene: ground, glass ball, chrome ball, car, lit by `env`.
-pub fn hero_scene(car: PolyMesh, env: EnvMap) -> Scene {
+/// The hero scene: ground (with or without puddles), glass ball, chrome ball, car, lit by `env`.
+pub fn hero_scene(car: PolyMesh, env: EnvMap, puddles: bool) -> Scene {
     let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
     scene.set_environment(env);
-    scene.add(AsphaltGround::new(0.0, true)); // procedural asphalt with parking lines (asphalt.rs)
+    scene.add(AsphaltGround::new(0.0, true, puddles)); // procedural asphalt with parking lines, optionally wet (asphalt.rs)
     scene.add(Sphere::new(Vec3::new(4.45, 0.55, 2.35), 0.55, Material::glass(1.5, Color::new(0.97, 0.98, 0.98))));
     scene.add(Sphere::new(Vec3::new(-3.6, 0.42, 0.9), 0.42, Material::mirror(Color::new(0.9, 0.9, 0.9))));
     scene.add(car);
     scene
 }
 
-/// Render the hero image: `cargo run --release -- hero EXPOSURE SAMPLES [WIDTH]`.
-pub fn hero(env: EnvMap, exposure_stops: f64, spp: u32, width: u32) -> Result<(), String> {
+/// Render the hero image: `cargo run --release -- hero EXPOSURE SAMPLES [WIDTH] [puddles]`.
+/// With puddles it is saved as hero_puddles.png, so both versions can be compared.
+pub fn hero(env: EnvMap, exposure_stops: f64, spp: u32, width: u32, puddles: bool) -> Result<(), String> {
+    let out = if puddles { "hero_puddles.png" } else { "hero.png" };
     let height = width * 9 / 16;
     let car = load_car("models/car.obj")?;
-    let scene = hero_scene(car, env);
+    let scene = hero_scene(car, env, puddles);
     let cam = hero_camera(width as f64 / height as f64);
     let start = Instant::now();
     let mut film = Film::new(width, height);
     render_ibl(&scene, &cam, &mut film, spp);
-    film.save_tonemapped("hero.png", stops(exposure_stops), ToneOperator::Reinhard)
+    film.save_tonemapped(out, stops(exposure_stops), ToneOperator::Reinhard)
         .map_err(|e| e.to_string())?;
     println!(
-        "Wrote hero.png: {width} x {height}, {spp} samples/pixel, {:.1}s",
+        "Wrote {out}: {width} x {height}, {spp} samples/pixel, {:.1}s",
         start.elapsed().as_secs_f64()
     );
     Ok(())
