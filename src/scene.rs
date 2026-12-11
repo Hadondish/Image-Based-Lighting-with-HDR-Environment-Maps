@@ -17,6 +17,10 @@ pub struct Scene {
 
     // the HDR photograph of the light (None = flat background)
     pub env: Option<EnvMap>,
+
+    // Step 11: aim rays at the bright parts of the map (true), or only use
+    // random cosine-weighted bounces like step 5 (false, the "before" image).
+    pub importance_sampling: bool,
 }
 
 impl Scene {
@@ -27,6 +31,7 @@ impl Scene {
             background,
             ambient,
             env: None,
+            importance_sampling: true,
         }
     }
 
@@ -70,6 +75,12 @@ impl Scene {
             .iter()
             .any(|obj| obj.hit(&shadow_ray, T_MIN, distance).is_some())
 
+    }
+
+    // Step 11: does anything block this ray, anywhere along it? Used for the
+    // ray aimed at a lamp in the map: it escapes, so it has no end point.
+    pub fn blocked(&self, ray: &Ray) -> bool {
+        self.closest_hit(ray).is_some()
     }
 
     pub fn trace(&self, ray: &Ray) -> Color {

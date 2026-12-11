@@ -50,7 +50,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- earth
     (needs textures/earth-map.jpg)
 
-    Final project (needs envmaps/env.hdr):
+    (needs envmaps/env.hdr):
         cargo run --release -- envtest        environment map background, tone mapped
         cargo run --release -- envtest 1      same, one stop brighter (-1 = darker)
         cargo run --release -- mirror 1       step 3: a chrome ball reflecting the city
@@ -60,6 +60,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- bvh 1 64       step 7: BVH vs linear search timing, teapot lit by the map
         cargo run --release -- hero 1 16 640  step 8: the Porsche (exposure, samples, width; needs models/car.obj)
         cargo run --release -- hero 1 256 1280 puddles   step 10: the same with rain puddles
+        cargo run --release -- hero 1 16 1280 uniform    step 11: without importance sampling (the before image)
 */
  
 const WIDTH: u32 = 1024;
@@ -267,8 +268,11 @@ fn main() {
     if scene_path.as_deref() == Some("hero") {
         let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(16);
         let width: u32 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(1920);
-        let puddles = std::env::args().nth(5).as_deref() == Some("puddles");
-        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width, puddles));
+        // Optional words after the width, in any order: puddles, uniform.
+        let words: Vec<String> = std::env::args().skip(5).collect();
+        let puddles = words.iter().any(|w| w == "puddles");
+        let importance = !words.iter().any(|w| w == "uniform");
+        let result = shanghai().and_then(|env| car_scene::hero(env, exposure, spp, width, puddles, importance));
         if let Err(e) = result {
             eprintln!("{e}");
         }
