@@ -21,6 +21,7 @@ mod texture;
 mod tonemap;
 mod transform;
 mod vec3;
+mod whitted;
  
 use envmap::EnvMap;
 use camera::Camera;
@@ -61,6 +62,7 @@ use vec3::{Color, Vec3};
         cargo run --release -- hero 1 16 640  step 8: the Porsche (exposure, samples, width; needs models/car.obj)
         cargo run --release -- hero 1 256 1280 puddles   step 10: the same with rain puddles
         cargo run --release -- hero 1 16 1280 uniform    step 11: without importance sampling (the before image)
+        cargo run --release -- compare 1 64 1280         step 12: point lights vs the HDR map
 */
  
 const WIDTH: u32 = 1024;
@@ -261,6 +263,18 @@ fn main() {
         scene.add(Sphere::new(Vec3::new(1.2, 1.0, 0.0), 1.0, Material::glass(1.5, Color::new(1.0, 1.0, 1.0))));
         let cam = Camera::new(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 1.0, 0.0), up(), 50.0, ASPECT);
         save_ibl("glass.png", &scene, &cam, exposure);
+        return;
+    }
+
+    // Final project, step 12: point lights vs the HDR map, same scene and camera.
+    if scene_path.as_deref() == Some("compare") {
+        let spp: u32 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(64);
+        let width: u32 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(1280);
+        let puddles = std::env::args().skip(5).any(|w| w == "puddles");
+        let result = shanghai().and_then(|env| car_scene::compare(env, exposure, spp, width, puddles));
+        if let Err(e) = result {
+            eprintln!("{e}");
+        }
         return;
     }
 

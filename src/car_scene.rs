@@ -15,11 +15,13 @@
 use crate::camera::Camera;
 use crate::envmap::EnvMap;
 use crate::film::Film;
+use crate::light::PointLight;
 use crate::material::Material;
 use crate::obj;
 use crate::asphalt::AsphaltGround;
 use crate::polymesh::PolyMesh;
 use crate::render::render_ibl;
+use crate::whitted::render_whitted;
 use crate::scene::Scene;
 use crate::sphere::Sphere;
 use crate::tonemap::{stops, ToneOperator};
@@ -111,10 +113,15 @@ pub fn hero_scene(car: PolyMesh, env: EnvMap, puddles: bool) -> Scene {
     let mut scene = Scene::new(Color::new(0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0));
     scene.set_environment(env);
     scene.add(AsphaltGround::new(0.0, true, puddles)); // procedural asphalt with parking lines, optionally wet (asphalt.rs)
-    scene.add(Sphere::new(Vec3::new(4.45, 0.55, 2.35), 0.55, Material::glass(1.5, Color::new(0.97, 0.98, 0.98))));
-    scene.add(Sphere::new(Vec3::new(-3.6, 0.42, 0.9), 0.42, Material::mirror(Color::new(0.9, 0.9, 0.9))));
+    add_balls(&mut scene);
     scene.add(car);
     scene
+}
+
+/// The glass ball in front of the car and the chrome ball behind it.
+fn add_balls(scene: &mut Scene) {
+    scene.add(Sphere::new(Vec3::new(4.45, 0.55, 2.35), 0.55, Material::glass(1.5, Color::new(0.97, 0.98, 0.98))));
+    scene.add(Sphere::new(Vec3::new(-3.6, 0.42, 0.9), 0.42, Material::mirror(Color::new(0.9, 0.9, 0.9))));
 }
 
 /// Render the hero image: `cargo run --release -- hero EXPOSURE SAMPLES [WIDTH] [puddles] [uniform]`.
@@ -142,5 +149,42 @@ pub fn hero(env: EnvMap, exposure_stops: f64, spp: u32, width: u32, puddles: boo
         "Wrote {out}: {width} x {height}, {spp} samples/pixel, {:.1}s",
         start.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+/// Step 12, the point-light comparison (handout stretch goal):
+///   compare_pointlights.png  the same car, balls, ground and camera, lit the
+///                            classic way: two point lights, Blinn-Phong,
+///                            hard shadows, a flat sky color (whitted.rs)
+///   compare_ibl.png          lit only by the HDR map (path tracing + MIS)
+/// `cargo run --release -- compare EXPOSURE SAMPLES [WIDTH] [puddles]`
+pub fn compare(env: EnvMap, exposure_stops: f64, spp: u32, width: u32, puddles: bool) -> Result<(), String> {
+    let height = width * 9 / 16;
+    let cam = hero_camera(width as f64 / height as f64);
+
+    // Before: point lights. A warm "key" light high on the left, a weak cool
+    // "fill" light on the right, a flat blue-grey sky, a little ambient.
+    let mut before = Scene::new(Color::new(0.55, 0.7, 0.9), Color::new(0.12, 0.12, 0.12));
+    before.add(AsphaltGround::new(0.0, true, puddles));
+    add_balls(&mut before);
+    before.add(load_car("models/car.obj")?);
+    before.add_light(PointLight::new(Vec3::new(-20.0, 30.0, 25.0), Color::new(1.0, 0.97, 0.9), 0.85));
+    before.add_light(PointLight::new(Vec3::new(25.0, 12.0, 10.0), Color::new(0.8, 0.85, 1.0), 0.3));
+    let start = Instant::now();
+    let mut film = Film::new(width, height);
+    render_whitted(&before, &cam, &mut film, 2); // 2 x 2 rays per pixel
+    // Saved the way Stages 1-3 saved: values above 1 clipped, no tone curve.
+    film.save_png("compare_pointlights.png").map_err(|e| e.to_string())?;
+    println!("Wrote compare_pointlights.png: {width} x {height}, {:.1}s", start.elapsed().as_secs_f64());
+    drop(before);
+
+    // After: the HDR map only (the hero scene, no point lights).
+    let scene = hero_scene(load_car("models/car.obj")?, env, puddles);
+    let start = Instant::now();
+    let mut film = Film::new(width, height);
+    render_ibl(&scene, &cam, &mut film, spp);
+    film.save_tonemapped("compare_ibl.png", stops(exposure_stops), ToneOperator::Reinhard)
+        .map_err(|e| e.to_string())?;
+    println!("Wrote compare_ibl.png: {width} x {height}, {spp} samples/pixel, {:.1}s", start.elapsed().as_secs_f64());
     Ok(())
 }
