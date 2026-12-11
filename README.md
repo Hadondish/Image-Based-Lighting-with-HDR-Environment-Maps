@@ -27,7 +27,7 @@ Video Link: https://www.youtube.com/watch?v=E7fxwkQo4gI
 ## How to Build and Run
 
 Needs to use Rust (stable). The HDR map goes in `envmaps/env.hdr` and the car in `models/car.obj`
-(see Assets). From the repository folder:
+(see Assets). Git clone the repo. From the repository folder:
 
 ```
 cargo test                                  # unit tests
